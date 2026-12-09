@@ -174,6 +174,10 @@
       localStorage.setItem(KEY, JSON.stringify(state));
     }
 
+    function normName(str) {
+      return String(str || '').trim().replace(/\s+/g, ' ').toLowerCase();
+    }
+
     function todayISO() {
       const d = new Date();
       d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
@@ -269,7 +273,7 @@
     $('cancelEditBtn').onclick = () => resetForm();
 
     $('addSubBtn').onclick = () => {
-      const name = $('newSub').value.trim();
+      const name = $('newSub').value.trim().replace(/\s+/g, ' ');
       const time = $('newTime').value || '09:30';
       const days = [...selectedDays].sort();
       if (!name) return alert('Please type a subject name.');
@@ -278,18 +282,26 @@
       if (editingId) {
         const sub = state.subjects.find(s => s.id === editingId);
         if (sub) {
+          const oldNorm = normName(sub.name);
           sub.name = name;
           sub.time = time;
           sub.days = days;
+          state.subjects.forEach(s => {
+            if (normName(s.name) === oldNorm) s.name = name;
+          });
           state.logs.forEach(l => {
-            if (l.subjectId === sub.id) l.subjectName = name;
+            if (l.subjectId === sub.id || normName(l.subjectName) === oldNorm) {
+              l.subjectName = name;
+            }
           });
         }
         resetForm();
       } else {
+        const existing = state.subjects.find(s => normName(s.name) === normName(name));
+        const canonicalName = existing ? existing.name : name;
         state.subjects.push({
           id: 'sub_' + Date.now(),
-          name,
+          name: canonicalName,
           time,
           days
         });
@@ -321,7 +333,7 @@
     function removeSubject(subjectId) {
       const sub = state.subjects.find(s => s.id === subjectId);
       if (!sub) return;
-      if (confirm(`Remove "${sub.name}" from your timetable?`)) {
+      if (confirm(`Remove "${sub.name}" slot from your timetable? Past attendance logs for this subject will stay intact.`)) {
         if (editingId === subjectId) resetForm();
         state.subjects = state.subjects.filter(s => s.id !== subjectId);
         save();
@@ -434,7 +446,13 @@
         container.innerHTML = `<section class="card"><div class="empty">No classes scheduled for ${DAYS[dayIdx]}. Switch to <strong>All Subjects</strong> to view your full timetable.</div></section>`;
       } else {
         container.innerHTML = visibleSubjects.map(sub => {
-          const subLogs = state.logs.filter(l => l.subjectId === sub.id);
+          const targetNorm = normName(sub.name);
+          const matchingIds = new Set(
+            state.subjects.filter(s => normName(s.name) === targetNorm).map(s => s.id)
+          );
+          const subLogs = state.logs.filter(
+            l => matchingIds.has(l.subjectId) || normName(l.subjectName) === targetNorm
+          );
           const present = subLogs.filter(l => l.status === 'Present').length;
           const absent = subLogs.filter(l => l.status === 'Absent').length;
           const cancelled = subLogs.filter(l => l.status === 'Cancelled').length;

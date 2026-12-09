@@ -11,7 +11,7 @@
     :root{
       color-scheme:dark;
       --bg:#101713;--panel:#1a2720;--panel2:#223229;--border:#2b3b31;
-      --muted:#a9b9ae;--text:#f4f7f4;--green:#75d69a;--red:#ff8585;--amber:#ffd166
+      --muted:#a9b9ae;--text:#f4f7f4;--green:#75d69a;--red:#ff8585;--amber:#ffd166;--blue:#7cc4fa
     }
     *{box-sizing:border-box}
     body{margin:0;background:var(--bg);color:var(--text);font:15px system-ui,-apple-system,sans-serif;padding:18px;max-width:580px;margin:auto}
@@ -20,6 +20,7 @@
     .sub,.small,.empty,footer{color:var(--muted)}
     .sub{margin:0 0 16px;font-size:13px}
     .card{background:var(--panel);border:1px solid var(--border);border-radius:18px;padding:16px;margin:14px 0}
+    .card.editing{border-color:var(--blue);box-shadow:0 0 0 1px var(--blue)}
     .row{display:flex;justify-content:space-between;align-items:center;gap:10px}
     .grid2{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px}
     .grid3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-top:12px}
@@ -36,6 +37,7 @@
     button.absent{background:var(--red)}
     button.cancel{background:var(--amber)}
     button.sec{background:#2d3d34;color:var(--text)}
+    button.editbtn{background:transparent;color:var(--blue);border:1px solid #2c4a63;padding:5px 9px;font-size:12px}
     button.danger{background:transparent;color:var(--red);border:1px solid #4a2c2c;padding:5px 9px;font-size:12px}
     .tabs{display:flex;gap:8px;margin:14px 0}
     .tab{flex:1;padding:10px;border-radius:12px;background:var(--panel);color:var(--muted);border:1px solid var(--border);font-weight:700}
@@ -64,10 +66,10 @@
   <h1>Attendance Tracker</h1>
   <p class="sub">Enter your weekly timetable once &amp; log daily classes offline.</p>
 
-  <!-- Add Subject & Timetable Slot -->
-  <section class="card">
+  <!-- Add / Edit Subject & Timetable Slot -->
+  <section class="card" id="formCard">
     <div class="row">
-      <h2>Add to Timetable</h2>
+      <h2 id="formTitle">Add to Timetable</h2>
       <div class="row" style="gap:6px">
         <span class="small">Target %</span>
         <input id="targetPct" type="number" min="1" max="100" value="75" style="width:64px;padding:6px 8px;text-align:center">
@@ -97,7 +99,10 @@
       </div>
     </div>
 
-    <button id="addSubBtn" style="width:100%;margin-top:12px">+ Save Subject to Timetable</button>
+    <div style="display:flex;gap:8px;margin-top:12px">
+      <button id="addSubBtn" style="flex:1">+ Save Subject to Timetable</button>
+      <button type="button" class="sec" id="cancelEditBtn" style="display:none">Cancel</button>
+    </div>
   </section>
 
   <!-- Date & Optional Cancellation Note -->
@@ -150,6 +155,7 @@
 
     let viewMode = 'day';
     let selectedDays = new Set([1, 2, 3, 4, 5]);
+    let editingId = null;
 
     let state = {
       target: 75,
@@ -187,20 +193,26 @@
       return `${h12}:${String(m).padStart(2, '0')} ${ampm}`;
     }
 
+    function syncDayButtons() {
+      document.querySelectorAll('.daybtn').forEach(btn => {
+        const d = Number(btn.dataset.d);
+        btn.classList.toggle('on', selectedDays.has(d));
+      });
+    }
+
     document.querySelectorAll('.daybtn').forEach(btn => {
       const d = Number(btn.dataset.d);
-      if (selectedDays.has(d)) btn.classList.add('on');
       btn.onclick = () => {
         if (selectedDays.has(d)) {
           selectedDays.delete(d);
-          btn.classList.remove('on');
         } else {
           selectedDays.add(d);
-          btn.classList.add('on');
         }
+        syncDayButtons();
       };
     });
 
+    syncDayButtons();
     $('logDate').value = todayISO();
     $('targetPct').value = state.target || 75;
     $('logDate').onchange = () => render();
@@ -227,6 +239,35 @@
       render();
     };
 
+    function resetForm() {
+      editingId = null;
+      $('formCard').classList.remove('editing');
+      $('formTitle').textContent = 'Add to Timetable';
+      $('addSubBtn').textContent = '+ Save Subject to Timetable';
+      $('cancelEditBtn').style.display = 'none';
+      $('newSub').value = '';
+      $('newTime').value = '09:30';
+      selectedDays = new Set([1, 2, 3, 4, 5]);
+      syncDayButtons();
+    }
+
+    function startEdit(subjectId) {
+      const sub = state.subjects.find(s => s.id === subjectId);
+      if (!sub) return;
+      editingId = sub.id;
+      $('formCard').classList.add('editing');
+      $('formTitle').textContent = 'Edit Subject Schedule';
+      $('addSubBtn').textContent = 'Update Subject';
+      $('cancelEditBtn').style.display = 'block';
+      $('newSub').value = sub.name;
+      $('newTime').value = sub.time || '09:30';
+      selectedDays = new Set(Array.isArray(sub.days) ? sub.days : []);
+      syncDayButtons();
+      $('formCard').scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+
+    $('cancelEditBtn').onclick = () => resetForm();
+
     $('addSubBtn').onclick = () => {
       const name = $('newSub').value.trim();
       const time = $('newTime').value || '09:30';
@@ -234,13 +275,27 @@
       if (!name) return alert('Please type a subject name.');
       if (!days.length) return alert('Please select at least one day of the week.');
 
-      state.subjects.push({
-        id: 'sub_' + Date.now(),
-        name,
-        time,
-        days
-      });
-      $('newSub').value = '';
+      if (editingId) {
+        const sub = state.subjects.find(s => s.id === editingId);
+        if (sub) {
+          sub.name = name;
+          sub.time = time;
+          sub.days = days;
+          state.logs.forEach(l => {
+            if (l.subjectId === sub.id) l.subjectName = name;
+          });
+        }
+        resetForm();
+      } else {
+        state.subjects.push({
+          id: 'sub_' + Date.now(),
+          name,
+          time,
+          days
+        });
+        $('newSub').value = '';
+      }
+
       save();
       render();
     };
@@ -267,6 +322,7 @@
       const sub = state.subjects.find(s => s.id === subjectId);
       if (!sub) return;
       if (confirm(`Remove "${sub.name}" from your timetable?`)) {
+        if (editingId === subjectId) resetForm();
         state.subjects = state.subjects.filter(s => s.id !== subjectId);
         save();
         render();
@@ -319,6 +375,7 @@
               logs: parsed.logs
             };
             $('targetPct').value = state.target;
+            resetForm();
             save();
             render();
             alert('Backup restored successfully!');
@@ -398,7 +455,10 @@
                 </div>
                 <div style="text-align:right">
                   <div class="pct ${isOk ? 'ok' : 'warn'}">${pct}%</div>
-                  <button class="danger" onclick="removeSubject('${sub.id}')">Remove</button>
+                  <div style="display:flex;gap:6px;justify-content:flex-end;margin-top:4px">
+                    <button class="editbtn" onclick="startEdit('${sub.id}')">Edit</button>
+                    <button class="danger" onclick="removeSubject('${sub.id}')">Remove</button>
+                  </div>
                 </div>
               </div>
               <div class="hint ${isOk ? 'ok' : 'warn'}">${calcAdvice(present, conducted, target)}</div>
